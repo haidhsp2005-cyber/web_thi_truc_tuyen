@@ -25,7 +25,7 @@
             <span> — Giáo viên
               <span x-show="currentUser.subject" class="ml-1 bg-blue-700 text-white text-[10px] font-bold px-2 py-0.5 rounded-full" x-text="'📚 Môn: ' + currentUser.subject"></span>
               <span x-show="!currentUser.subject" class="ml-1 text-yellow-300 text-[10px]">⚠️ Chưa phân môn</span>
-              <span x-show="currentUser.role === 'admin'" class="ml-1 bg-purple-700 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">🛡️ Quyền tạo tài khoản GV</span>
+              <span x-show="(currentUser.role || '').toLowerCase() === 'admin'" class="ml-1 bg-purple-700 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">🛡️ Quyền tạo tài khoản GV</span>
             </span>
           </template>
         </p>
@@ -1224,7 +1224,9 @@
                       <div>
                         <div class="flex items-center gap-2">
                           <span class="text-base font-bold text-blue-900" x-text="u.username"></span>
-                          <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">Giáo viên</span>
+                          <span class="px-2 py-0.5 rounded-full text-xs font-semibold"
+                            :class="(u.role || '').toLowerCase() === 'admin' ? 'bg-purple-100 text-purple-800' : 'bg-green-100 text-green-800'"
+                            x-text="(u.role || '').toLowerCase() === 'admin' ? '🛡️ Quản trị viên (Quyền tạo TK)' : 'Giáo viên'"></span>
                         </div>
                         <div x-show="u.full_name" class="text-xs text-gray-600 font-normal mt-0.5" x-text="u.full_name"></div>
                         <div x-show="u.subject" class="text-xs text-blue-600 font-medium mt-0.5" x-text="`Môn: ${u.subject}`"></div>
@@ -2273,7 +2275,7 @@ function adminApp() {
     },
 
     async init() {
-      await this.loadCurrentUser();
+      await this.loadCurrentUser(true);
       await Promise.all([
         this.loadStats(), 
         this.loadKeyStatus(), 
@@ -2290,11 +2292,12 @@ function adminApp() {
         }
       }, 5000);
 
-      // Định kỳ 30s kiểm tra trạng thái API key và dung lượng lưu trữ CSDL
+      // Định kỳ 15s đồng bộ lại quyền tài khoản, trạng thái API key và dung lượng lưu trữ CSDL
       setInterval(() => { 
+        this.loadCurrentUser(false);
         this.loadKeyStatus();
         this.loadStorageInfo();
-      }, 30000);
+      }, 15000);
     },
 
     async loadStorageInfo() {
@@ -2317,16 +2320,25 @@ function adminApp() {
       } catch(e) {}
     },
 
-    async loadCurrentUser() {
+    async loadCurrentUser(resetFilters = false) {
       try {
-        const r = await fetch('/api/admin/me');
+        const r = await fetch('/api/admin/me', { cache: 'no-store' });
         if (r.ok) {
           const d = await r.json();
-          this.currentUser = d.user;
-          // Giáo viên được phân lập chặt chẽ theo tài khoản (chỉ xem bài nộp đề do chính mình tạo)
-          // Mặc định selectedSubjectFilter = '' để hiển thị ngay 100% tất cả bài nộp của các đề thuộc giáo viên đó
-          this.selectedSubjectFilter = '';
-          this.adminExamFilterSubject = '';
+          const prevRole = (this.currentUser?.role || '').toLowerCase();
+          if (d.user) {
+            this.currentUser = d.user;
+          }
+          const nextRole = (this.currentUser?.role || '').toLowerCase();
+          if (!resetFilters && prevRole && nextRole && prevRole !== nextRole) {
+            await this.loadUsers();
+          }
+          if (resetFilters) {
+            // Giáo viên được phân lập chặt chẽ theo tài khoản (chỉ xem bài nộp đề do chính mình tạo)
+            // Mặc định selectedSubjectFilter = '' để hiển thị ngay 100% tất cả bài nộp của các đề thuộc giáo viên đó
+            this.selectedSubjectFilter = '';
+            this.adminExamFilterSubject = '';
+          }
           if (this.isSuperAdmin()) {
             this.loadStorageInfo();
           }
@@ -2339,11 +2351,11 @@ function adminApp() {
     },
 
     isAdmin() {
-      return this.currentUser && (this.currentUser.role === 'admin' || this.currentUser.username?.toLowerCase() === 'admin');
+      return this.currentUser && ((this.currentUser.role || '').toLowerCase() === 'admin' || this.currentUser.username?.toLowerCase() === 'admin' || this.currentUser.is_protected);
     },
 
     canCreateTeacher() {
-      return this.isSuperAdmin() || (this.currentUser && this.currentUser.role === 'admin');
+      return this.isSuperAdmin() || (this.currentUser && (this.currentUser.role || '').toLowerCase() === 'admin');
     },
 
     async toggleUserRole(u) {
@@ -2351,7 +2363,8 @@ function adminApp() {
         alert("Chỉ tài khoản Quản trị viên chính mới có quyền phân quyền!");
         return;
       }
-      const newRole = u.role === 'admin' ? 'teacher' : 'admin';
+      const currentRole = (u.role || 'teacher').toLowerCase();
+      const newRole = currentRole === 'admin' ? 'teacher' : 'admin';
       const roleName = newRole === 'admin' ? 'Quản trị viên' : 'Giáo viên';
       if (!confirm(`Bạn có chắc chắn muốn chuyển vai trò của tài khoản "${u.username}" thành "${roleName}"?`)) {
         return;
@@ -2380,7 +2393,7 @@ function adminApp() {
 
     async loadUsers() {
       try {
-        const r = await fetch('/api/admin/users');
+        const r = await fetch('/api/admin/users', { cache: 'no-store' });
         if (r.ok) {
           const data = await r.json();
           this.userList = data.users || [];

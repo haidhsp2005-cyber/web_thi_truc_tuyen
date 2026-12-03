@@ -18,27 +18,32 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "Longcang2026@").strip()
 SESSION_SECRET = os.getenv("SECRET_KEY", "secret_longcang_2026_exam_salt").strip()
 
 # ===================== RAM CACHE TOKEN & USERS =====================
-_AUTH_TOKEN_CACHE = {}
+_AUTH_TOKEN_CACHE = {}  # token -> {"user": dict, "time": float}
 _USERS_CACHE = {"data": None, "time": 0.0}
+_AUTH_CACHE_TTL = 10.0  # Tự làm mới định kỳ (10s) để cập nhật phân quyền tức thì trên đa tiến trình
 
 def invalidate_auth_cache():
-    """Xóa cache xác thực khi có người dùng thay đổi mật khẩu hoặc thêm tài khoản."""
+    """Xóa cache xác thực khi có người dùng thay đổi mật khẩu, phân quyền hoặc thêm/xóa tài khoản."""
     global _AUTH_TOKEN_CACHE, _USERS_CACHE
     _AUTH_TOKEN_CACHE.clear()
     _USERS_CACHE["data"] = None
     _USERS_CACHE["time"] = 0.0
 
-def get_cached_users():
-    """Tải danh sách người dùng kèm hash mật khẩu với bộ đệm RAM (30s) chỉ tốn 1 query duy nhất."""
-    global _USERS_CACHE
+def get_cached_users(force_refresh: bool = False):
+    """Tải danh sách người dùng kèm hash mật khẩu với bộ đệm RAM (10s) chỉ tốn 1 query duy nhất."""
+    global _USERS_CACHE, _AUTH_TOKEN_CACHE
     now = time.time()
-    if _USERS_CACHE["data"] is not None and (now - _USERS_CACHE["time"] < 30.0):
+    if not force_refresh and _USERS_CACHE["data"] is not None and (now - _USERS_CACHE["time"] < _AUTH_CACHE_TTL):
         return _USERS_CACHE["data"]
     try:
         from ..database import get_all_users
         users = get_all_users(include_hash=True)
+        for u in users:
+            u["role"] = (u.get("role") or "teacher").strip().lower()
         _USERS_CACHE["data"] = users
         _USERS_CACHE["time"] = now
+        if force_refresh:
+            _AUTH_TOKEN_CACHE.clear()
         return users
     except Exception as e:
         logger.warning(f"Lỗi load danh sách người dùng: {e}")
@@ -62,19 +67,35 @@ def get_admin_token() -> str:
 
 
 def verify_admin_credentials(username: str, password: str) -> Tuple[bool, Optional[dict]]:
-    """Kiểm tra tên đăng nhập và mật khẩu từ cơ sở dữ liệu admin_users."""
+    """Kiểm tra tên đăng nhập và mật khẩu từ cơ sở dữ liệu admin_users (luôn đọc mới nhất khi đăng nhập)."""
     if not username or not password:
         return False, None
     
     clean_username = username.strip().lower()
-    from ..database import hash_password
+    from ..database import hash_password, get_user_by_username
     p_hash = hash_password(password)
 
-    users = get_cached_users()
+    # Ưu tiên truy vấn trực tiếp DB để luôn lấy role và mật khẩu mới nhất khi đăng nhập
+    try:
+        fresh_u = get_user_by_username(clean_username)
+        if fresh_u and fresh_u.get("password_hash") == p_hash:
+            clean_u = {k: v for k, v in fresh_u.items() if k != "password_hash"}
+            clean_u["role"] = (clean_u.get("role") or "teacher").strip().lower()
+            # Cập nhật lại cache token ngay
+            tok = get_user_token(fresh_u["username"], p_hash)
+            _AUTH_TOKEN_CACHE[tok] = {"user": clean_u, "time": time.time()}
+            _USERS_CACHE["data"] = None
+            _USERS_CACHE["time"] = 0.0
+            return True, clean_u
+    except Exception as e:
+        logger.warning(f"Lỗi kiểm tra user trực tiếp: {e}")
+
+    users = get_cached_users(force_refresh=True)
     for u in users:
         if u.get("username", "").lower() == clean_username:
             if u.get("password_hash") == p_hash:
                 clean_u = {k: v for k, v in u.items() if k != "password_hash"}
+                clean_u["role"] = (clean_u.get("role") or "teacher").strip().lower()
                 return True, clean_u
 
     # Fallback cho tài khoản admin mặc định
@@ -89,8 +110,8 @@ def verify_admin_credentials(username: str, password: str) -> Tuple[bool, Option
     return False, None
 
 
-def get_current_user_from_request(request: Request) -> Optional[dict]:
-    """Lấy thông tin người dùng từ cookie admin_token hoặc Authorization header (0.0001s qua RAM)."""
+def get_current_user_from_request(request: Request, refresh: bool = False) -> Optional[dict]:
+    """Lấy thông tin người dùng từ cookie admin_token hoặc Authorization header (có TTL & hỗ trợ refresh trực tiếp từ DB)."""
     token = request.cookies.get("admin_token")
     if not token:
         auth_header = request.headers.get("Authorization")
@@ -100,21 +121,38 @@ def get_current_user_from_request(request: Request) -> Optional[dict]:
     if not token:
         return None
 
-    # Kiểm tra trực tiếp trên RAM Cache (0.00001s, không tốn tài nguyên DB)
-    if token in _AUTH_TOKEN_CACHE:
-        return _AUTH_TOKEN_CACHE[token]
+    now = time.time()
+    # Kiểm tra RAM Cache nếu chưa hết hạn và không yêu cầu refresh
+    if not refresh and token in _AUTH_TOKEN_CACHE:
+        entry = _AUTH_TOKEN_CACHE[token]
+        if isinstance(entry, dict) and "user" in entry and (now - entry.get("time", 0.0) < _AUTH_CACHE_TTL):
+            return entry["user"]
 
-    # Quét nhanh trên danh sách user đã nạp sẵn RAM (chỉ 1 query gộp)
-    users = get_cached_users()
+    # Nạp lại danh sách user (nếu refresh=True thì ép query DB để đồng bộ tức thì phân quyền mới nhất)
+    users = get_cached_users(force_refresh=refresh)
+    matched_user = None
     for u in users:
         uname = u.get("username", "")
         phash = u.get("password_hash", "")
         if uname and phash:
             tok = get_user_token(uname, phash)
             clean_u = {k: v for k, v in u.items() if k != "password_hash"}
-            _AUTH_TOKEN_CACHE[tok] = clean_u
+            clean_u["role"] = (clean_u.get("role") or "teacher").strip().lower()
+            _AUTH_TOKEN_CACHE[tok] = {"user": clean_u, "time": now}
             if tok == token:
-                return clean_u
+                matched_user = clean_u
+
+    if matched_user:
+        return matched_user
+
+    # Fallback phòng trường hợp admin mặc định dùng mật khẩu fallback
+    if token == get_admin_token():
+        return {
+            "username": "admin",
+            "full_name": "Quản trị viên mặc định",
+            "role": "admin",
+            "is_protected": True
+        }
             
     return None
 

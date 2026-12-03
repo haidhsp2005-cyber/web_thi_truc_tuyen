@@ -1663,7 +1663,7 @@ def get_user_by_username(username: str) -> Optional[dict]:
         "username": row[1],
         "password_hash": row[2],
         "full_name": row[3] or "",
-        "role": row[4] or "teacher",
+        "role": (row[4] or "teacher").strip().lower(),
         "is_protected": bool(row[5]),
         "created_at": str(row[6]),
         "updated_at": str(row[7]),
@@ -1688,7 +1688,7 @@ def get_all_users(include_hash: bool = False) -> List[dict]:
             "id": r[0],
             "username": r[1],
             "full_name": r[2] or "",
-            "role": r[3] or "teacher",
+            "role": (r[3] or "teacher").strip().lower(),
             "is_protected": bool(r[4]),
             "created_at": str(r[5]),
             "updated_at": str(r[6]),
@@ -1918,10 +1918,21 @@ def update_user_role(username: str, role: str) -> bool:
     c = conn.cursor()
     if USE_POSTGRES:
         c.execute("UPDATE admin_users SET role = %s, updated_at = CURRENT_TIMESTAMP WHERE LOWER(username) = %s", (clean_role, clean_username))
+        conn.commit()
+        conn.close()
+
+        if DB_PATH.exists():
+            try:
+                sq_conn = sqlite3.connect(str(DB_PATH), timeout=10.0)
+                sq_conn.execute("UPDATE admin_users SET role = ?, updated_at = datetime('now') WHERE LOWER(username) = ?", (clean_role, clean_username))
+                sq_conn.commit()
+                sq_conn.close()
+            except Exception:
+                pass
     else:
         c.execute("UPDATE admin_users SET role = ?, updated_at = datetime('now') WHERE LOWER(username) = ?", (clean_role, clean_username))
-    conn.commit()
-    conn.close()
+        conn.commit()
+        conn.close()
     return True
 
 

@@ -18,7 +18,8 @@ from fastapi.responses import StreamingResponse
 from ..services.key_rotator import get_key_manager, init_key_manager
 from ..services.auth_service import (
     verify_admin_credentials, get_admin_token, get_user_token,
-    is_authenticated_admin, require_admin, get_current_user_from_request
+    is_authenticated_admin, require_admin, get_current_user_from_request,
+    invalidate_auth_cache
 )
 from ..services.export_service import (
     export_student_exam_print_html,
@@ -81,9 +82,11 @@ async def admin_logout(response: Response):
 
 
 @router.get("/me")
-async def get_current_admin(request: Request):
-    """Kiểm tra trạng thái đăng nhập của Admin / Giáo viên."""
-    user = get_current_user_from_request(request)
+async def get_current_admin(request: Request, response: Response):
+    """Kiểm tra trạng thái đăng nhập của Admin / Giáo viên (luôn đồng bộ phân quyền mới nhất từ CSDL)."""
+    user = get_current_user_from_request(request, refresh=True)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
     return {
         "logged_in": user is not None,
         "user": user
@@ -91,13 +94,15 @@ async def get_current_admin(request: Request):
 
 
 @router.get("/users")
-async def list_users(request: Request):
+async def list_users(request: Request, response: Response):
     """
     Lấy danh sách tài khoản.
     - Quản trị viên (admin): Thấy toàn bộ danh sách tài khoản (admin + tất cả giáo viên).
     - Giáo viên (không phải admin): Để bảo mật, chỉ thấy đúng tài khoản của chính mình.
     """
-    current_user = get_current_user_from_request(request)
+    current_user = get_current_user_from_request(request, refresh=True)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
     users = get_all_users()
     if not current_user:
         return {"success": True, "users": [], "total": 0}
@@ -115,7 +120,7 @@ async def list_users(request: Request):
 @router.post("/users/create")
 async def create_new_user(req: CreateUserRequest, request: Request):
     """Tạo tài khoản giáo viên mới (chỉ thực hiện được khi đã đăng nhập vào Trang Quản Trị)."""
-    current_user = get_current_user_from_request(request)
+    current_user = get_current_user_from_request(request, refresh=True)
     if not current_user:
         raise HTTPException(
             status_code=401,
@@ -125,7 +130,7 @@ async def create_new_user(req: CreateUserRequest, request: Request):
     is_super_admin = bool(
         current_user and (current_user.get("is_protected") or current_user.get("username", "").lower() == "admin")
     )
-    is_admin = current_user.get("role") == "admin" or is_super_admin
+    is_admin = (current_user.get("role") or "").strip().lower() == "admin" or is_super_admin
     if not is_admin:
         raise HTTPException(
             status_code=403,
@@ -144,6 +149,7 @@ async def create_new_user(req: CreateUserRequest, request: Request):
             role=user_role,
             subject=req.subject or ""
         )
+        invalidate_auth_cache()
         role_label = "Quản trị viên" if user_role == "admin" else "Giáo viên"
         return {
             "success": True,
@@ -164,7 +170,7 @@ async def update_user_information(req: UpdateUserInfoRequest, request: Request):
     - Quản trị viên (admin / super admin): có quyền cập nhật thông tin của bất kỳ giáo viên nào.
     - Giáo viên: có thể tự cập nhật họ tên của chính mình.
     """
-    current_user = get_current_user_from_request(request)
+    current_user = get_current_user_from_request(request, refresh=True)
     if not current_user:
         raise HTTPException(
             status_code=401,
@@ -177,7 +183,7 @@ async def update_user_information(req: UpdateUserInfoRequest, request: Request):
     is_super_admin = bool(
         current_user.get("is_protected") or current_user.get("username", "").lower() == "admin"
     )
-    is_admin = current_user.get("role") == "admin" or is_super_admin
+    is_admin = (current_user.get("role") or "").strip().lower() == "admin" or is_super_admin
 
     if not is_admin and my_username != target_username:
         raise HTTPException(
@@ -186,7 +192,7 @@ async def update_user_information(req: UpdateUserInfoRequest, request: Request):
         )
 
     allowed_subject = req.subject if is_admin else None
-    allowed_role = req.role if is_admin else None
+    allowed_role = req.role if is_super_admin else None
 
     try:
         updated = update_user_info(
@@ -195,6 +201,7 @@ async def update_user_information(req: UpdateUserInfoRequest, request: Request):
             subject=allowed_subject,
             role=allowed_role
         )
+        invalidate_auth_cache()
         return {
             "success": True,
             "message": f"Cập nhật thông tin giáo viên '{target_username}' thành công!",
@@ -247,6 +254,7 @@ async def change_password(req: ChangePasswordRequest, request: Request):
 
     try:
         update_user_password(clean_username, req.new_password)
+        invalidate_auth_cache()
         return {"success": True, "message": f"Đổi mật khẩu cho tài khoản '{clean_username}' thành công!"}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -297,6 +305,7 @@ async def remove_user(request: Request, username: str = None, req: DeleteUserReq
 
     try:
         delete_user(target)
+        invalidate_auth_cache()
         return {"success": True, "message": f"Đã xóa tài khoản '{target}' thành công!"}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -311,8 +320,11 @@ async def change_user_role(req: UpdateRoleRequest, request: Request):
     Phân quyền vai trò người dùng (Giáo viên hoặc Quản trị viên).
     CHỈ CÓ TÀI KHOẢN ADMIN CHÍNH (admin) MỚI CÓ QUYỀN ĐỔI VAI TRÒ.
     """
-    current_user = get_current_user_from_request(request)
-    if not current_user or current_user.get("username", "").lower() != "admin":
+    current_user = get_current_user_from_request(request, refresh=True)
+    is_super_admin = bool(
+        current_user and (current_user.get("is_protected") or current_user.get("username", "").lower() == "admin")
+    )
+    if not is_super_admin:
         raise HTTPException(
             status_code=403,
             detail="Chỉ Quản trị viên chính (admin) mới có quyền phân quyền vai trò tài khoản!"
@@ -320,6 +332,7 @@ async def change_user_role(req: UpdateRoleRequest, request: Request):
 
     try:
         update_user_role(req.username, req.role)
+        invalidate_auth_cache()
         role_vn = "Quản trị viên" if req.role.lower() == "admin" else "Giáo viên"
         return {"success": True, "message": f"Đã chuyển vai trò tài khoản '{req.username}' thành '{role_vn}' thành công!"}
     except ValueError as ve:
@@ -366,6 +379,7 @@ async def restore_users_backup(request: Request, file: UploadFile = File(...)):
         content = await file.read()
         backup_data = json.loads(content.decode("utf-8"))
         res = import_users_backup(backup_data)
+        invalidate_auth_cache()
         msg = f"Khôi phục tài khoản thành công: Thêm mới {res['restored']} tài khoản, cập nhật {res['updated']} tài khoản!"
         return {
             "success": True,
@@ -1112,6 +1126,7 @@ async def restore_full_backup(request: Request, file: UploadFile = File(...)):
             if not is_super_admin:
                 raise HTTPException(403, "Chỉ Quản trị viên (Super Admin) mới có quyền khôi phục tài khoản!")
             res_u = import_users_backup(backup_data)
+            invalidate_auth_cache()
             return {
                 "success": True,
                 "message": f"Khôi phục tài khoản thành công: Thêm mới {res_u['restored']} tài khoản, cập nhật {res_u['updated']} tài khoản!",
@@ -1119,6 +1134,7 @@ async def restore_full_backup(request: Request, file: UploadFile = File(...)):
             }
 
         res = import_full_backup(backup_data, allowed_owner=teacher_owner)
+        invalidate_auth_cache()
         if teacher_owner:
             msg = f"Khôi phục CSDL thành công: Đã phục hồi {res['restored_exams']} đề thi, {res['restored_submissions']} bài thi của học sinh thuộc tài khoản {teacher_owner}! (Không ảnh hưởng đến giáo viên khác)"
         else:
