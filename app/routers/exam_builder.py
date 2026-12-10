@@ -1802,15 +1802,15 @@ async def update_exam_scoring(exam_id: str, body: dict, request: Request):
 # ===================== PARSER NHẬP ĐỀ TỰ ĐỘNG =====================
 
 def _extract_blocks(text_segment: str) -> List[str]:
-    """Tách đoạn văn thành từng khối câu hỏi bắt đầu bằng Câu X:, Bài X:, Cau X: hoặc Question X:"""
-    # Khớp Câu X:, [Câu X], (Câu X), Bài X:, Question X:...
-    pattern = r"(?=(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*(?:\[|\()?(?:C[âa]u|B[àa]i|Question)\s*\d+(?:\]|\))?[\.:\-\/\s\)])"
+    """Tách đoạn văn thành từng khối câu hỏi bắt đầu bằng Câu X:, Bài X:, Cau X: hoặc Question X: (chỉ tách ở đầu dòng để tránh tách nhầm dòng hướng dẫn như '(Từ Câu 1 đến Câu 20...)')."""
+    # Khớp Câu X:, [Câu X], (Câu X), Bài X:, Question X:... tại đầu dòng
+    pattern = r"(?:^|\n)(?=(?:\s|\{\{/?(?:RED|UNDERLINE)\}\})*(?:\[|\()?(?:C[âa]u|B[àa]i|Question)\s*\d+(?:\]|\))?(?:[\.:\-\/\)]|\s+(?!đến\b|tới\b|và\b)))"
     raw_blocks = re.split(pattern, text_segment, flags=re.IGNORECASE)
     blocks = []
     for b in raw_blocks:
         b_clean = b.strip()
         start_probe = re.sub(r"^(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*", "", b_clean)
-        if re.match(r"^(?:\[|\()?(?:C[âa]u|B[àa]i|Question)\s*\d+", start_probe, re.IGNORECASE):
+        if re.match(r"^(?:\[|\()?(?:C[âa]u|B[àa]i|Question)\s*\d+(?:\]|\))?(?:[\.:\-\/\)]|\s+(?!đến\b|tới\b|và\b))", start_probe, re.IGNORECASE):
             blocks.append(b_clean)
 
     # Dự phòng: Nếu đề không dùng chữ "Câu/Bài", mà chỉ đánh số "1.", "2." ở đầu dòng
@@ -1825,18 +1825,156 @@ def _extract_blocks(text_segment: str) -> List[str]:
     return blocks
 
 
+def _get_protected_spans(text: str) -> List[tuple]:
+    """Lấy danh sách khoảng vị trí của công thức LaTeX ($...$, $$...$$, \\(...\\), \\[...\\]) và thẻ HTML <...>."""
+    spans = []
+    for m in re.finditer(r"\$\$[\s\S]*?\$\$|\$[^\$]+?\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|<[^>]+>", text):
+        spans.append((m.start(), m.end()))
+    return spans
+
+
+def _is_in_spans(pos: int, spans: List[tuple]) -> bool:
+    for s, e in spans:
+        if s <= pos < e:
+            return True
+    return False
+
+
+def _is_at_line_start(text: str, pos: int) -> bool:
+    line_start = text.rfind("\n", 0, pos) + 1
+    prefix = re.sub(r"\{\{/?(?:RED|UNDERLINE)\}\}|\s+", "", text[line_start:pos])
+    return len(prefix) == 0
+
+
+def _has_unclosed_paren_on_line(text: str, pos: int) -> bool:
+    """Kiểm tra trước vị trí pos trên cùng dòng có dấu '(' chưa đóng hay không (tránh cắt nhầm B) trong '(A + B)')."""
+    line_start = text.rfind("\n", 0, pos) + 1
+    seg = re.sub(r"\{\{/?(?:RED|UNDERLINE)\}\}", "", text[line_start:pos])
+    depth = 0
+    for ch in seg:
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+    return depth > 0
+
+
+def _find_ordered_option_matches(clean_block: str, regex_pattern: str, ordered_keys: tuple, lowercase: bool = False):
+    """
+    Tìm và chọn chuỗi nhãn phương án hợp lệ theo đúng thứ tự A->B->C->D (hoặc a->b->c->d).
+    Tránh cắt nhầm:
+    - Chữ B) bên trong hằng đẳng thức '(A + B)', '(A - B)'
+    - Chữ D. cuối câu hình học 'cắt BC tại D.' trước A. B. C. D.
+    - Tên tệp Tin học 12 như 'A.html', 'B.txt' hoặc thuộc tính bên trong thẻ HTML '<a href=...>'
+    - Ký hiệu nằm trong công thức LaTeX '$...$'
+    """
+    # Không quét phương án bên trong dòng Đáp án / Lời giải ở cuối câu
+    search_limit = len(clean_block)
+    trail_ans = re.search(r"\n\s*(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*(?:Đáp\s*án|Lời\s*giải|Hướng\s*dẫn(?:\s*giải)?|HD|Đ/A)\s*[:\s]", clean_block, re.IGNORECASE)
+    if trail_ans:
+        search_limit = trail_ans.start()
+
+    search_text = clean_block[:search_limit]
+    spans = _get_protected_spans(search_text)
+
+    candidates = []
+    for m in re.finditer(regex_pattern, search_text):
+        key_raw = m.group("key_b") or m.group("key_plain")
+        key = key_raw.lower() if lowercase else key_raw.upper()
+        key_pos = m.start("key_b") if m.group("key_b") else m.start("key_plain")
+
+        # Bỏ qua nếu nằm trong công thức $...$ hoặc thẻ HTML <...>
+        if _is_in_spans(key_pos, spans):
+            continue
+
+        # Với nhãn không có ngoặc bao (ví dụ A. B) C: D-)
+        if not m.group("bracket"):
+            sep = m.group("sep")
+            sep_pos = m.start("sep")
+            after_sep = search_text[sep_pos + 1:]
+
+            # Tránh cắt nhầm A-B, A/B, A:B
+            if sep in (":", "/", "-"):
+                if after_sep and not re.match(r"^(?:\s|\{\{)", after_sep):
+                    continue
+
+            # Tránh cắt nhầm B) trong '(A + B)', '(A - B)', 'f(B)'
+            if sep == ")":
+                if _has_unclosed_paren_on_line(search_text, key_pos):
+                    continue
+                if after_sep and re.match(r"^[\^\(]", after_sep):
+                    continue
+
+            # Tránh cắt nhầm phần mở rộng file Tin học như 'A.html', 'B.txt', 'C.css'
+            if sep == ".":
+                if re.match(r"^(?:html?|txt|docx?|pdf|css|js|py|png|jpe?g|gif|webp)\b", after_sep, re.IGNORECASE):
+                    continue
+
+        candidates.append((key, m))
+
+    if len(candidates) < 2:
+        return [m for _, m in candidates], search_limit
+
+    order_map = {k: i for i, k in enumerate(ordered_keys)}
+
+    # Sinh tất cả chuỗi con tăng dần chặt theo thứ tự A < B < C < D (số lượng candidate mỗi câu nhỏ nên rất nhanh)
+    best_chains = []
+
+    def _dfs(start_idx: int, last_rank: int, path: list):
+        if len(path) >= 2:
+            best_chains.append(list(path))
+        for idx in range(start_idx, len(candidates)):
+            k, m = candidates[idx]
+            rk = order_map.get(k, -1)
+            if rk > last_rank:
+                path.append((rk, m))
+                _dfs(idx + 1, rk, path)
+                path.pop()
+
+    # Giới hạn bảo vệ nếu có câu cực dài bất thường
+    if len(candidates) <= 24:
+        _dfs(0, -1, [])
+    else:
+        # Tham lam tìm chuỗi tốt nhất bắt đầu từ từng nhãn đầu (A)
+        for i, (k, m) in enumerate(candidates):
+            if order_map.get(k) == 0:
+                path = [(0, m)]
+                cur_rank = 0
+                for j in range(i + 1, len(candidates)):
+                    kj, mj = candidates[j]
+                    rkj = order_map.get(kj, -1)
+                    if rkj > cur_rank:
+                        path.append((rkj, mj))
+                        cur_rank = rkj
+                if len(path) >= 2:
+                    best_chains.append(path)
+
+    if not best_chains:
+        return [], search_limit
+
+    def _chain_score(chain):
+        starts_at_first = 1 if chain[0][0] == 0 else 0
+        length = len(chain)
+        line_starts = sum(1 for _, m in chain if _is_at_line_start(search_text, m.start()))
+        first_pos = chain[0][1].start()
+        return (starts_at_first, length, line_starts, first_pos)
+
+    chosen = max(best_chains, key=_chain_score)
+    return [m for _, m in chosen], search_limit
+
+
 def _parse_part1_block(q_block: str, allow_lowercase: bool = False, create_empty_if_missing: bool = False) -> Optional[dict]:
     """Phân tích một khối câu hỏi thành câu trắc nghiệm 4 lựa chọn (Phần I)."""
     clean_block = q_block
 
-    # Ưu tiên số 1: Luôn tìm các phương án IN HOA A, B, C, D trước
-    upper_opt_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[A-D])[\)\]]|(?P<key_plain>[A-D])[\.\)\:\/\-])\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
-    matches = list(re.finditer(upper_opt_regex, clean_block))
+    # Ưu tiên số 1: Luôn tìm các phương án IN HOA A, B, C, D theo đúng thứ tự
+    upper_opt_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[A-D])[\)\]]|(?P<key_plain>[A-D])(?P<sep>[\.\)\:\/\-]))\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
+    matches, search_limit = _find_ordered_option_matches(clean_block, upper_opt_regex, ("A", "B", "C", "D"), lowercase=False)
 
     # Nếu không tìm thấy đủ ít nhất 2 phương án viết hoa A-D VÀ allow_lowercase=True, mới thử tìm chữ thường a-d
     if len(matches) < 2 and allow_lowercase:
-        lower_opt_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])[\.\)\:\/\-])\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
-        matches = list(re.finditer(lower_opt_regex, clean_block))
+        lower_opt_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])(?P<sep>[\.\)\:\/\-]))\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
+        matches, search_limit = _find_ordered_option_matches(clean_block, lower_opt_regex, ("a", "b", "c", "d"), lowercase=True)
 
     # Nếu không tìm thấy ít nhất 2 phương án
     if len(matches) < 2:
@@ -1878,7 +2016,7 @@ def _parse_part1_block(q_block: str, allow_lowercase: bool = False, create_empty
     for idx, m in enumerate(matches):
         key = (m.group("key_b") or m.group("key_plain")).upper()
         content_start = m.end()
-        content_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(clean_block)
+        content_end = matches[idx + 1].start() if idx + 1 < len(matches) else search_limit
         raw_val = clean_block[content_start:content_end].strip()
         full_opt_str = clean_block[m.start():content_end]
 
@@ -1918,8 +2056,8 @@ def _parse_part2_block(q_block: str, doc_has_red: bool = False, create_empty_if_
     """Phân tích một khối câu hỏi thành câu trắc nghiệm Đúng/Sai (Phần II)."""
     clean_block = q_block
 
-    item_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])[\.\)\:\/\-])\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
-    matches = list(re.finditer(item_regex, clean_block))
+    item_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])(?P<sep>[\.\)\:\/\-]))\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
+    matches, search_limit_p2 = _find_ordered_option_matches(clean_block, item_regex, ("a", "b", "c", "d"), lowercase=True)
 
     # Trích xuất ảnh nếu có
     image_url = ""
@@ -1969,7 +2107,7 @@ def _parse_part2_block(q_block: str, doc_has_red: bool = False, create_empty_if_
     for idx, m in enumerate(matches):
         key = (m.group("key_b") or m.group("key_plain")).lower()
         content_start = m.end()
-        content_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(clean_block)
+        content_end = matches[idx + 1].start() if idx + 1 < len(matches) else search_limit_p2
         raw_val = clean_block[content_start:content_end].strip()
         full_item_str = clean_block[m.start():content_end]
 

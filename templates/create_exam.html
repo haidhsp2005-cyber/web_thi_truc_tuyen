@@ -2491,7 +2491,7 @@ function examBuilder() {
           const m = matches[i];
           const start = m.endIndex;
           const end = (i + 1 < matches.length) ? matches[i + 1].index : clean.length;
-          let val = clean.slice(start, end).trim().replace(/<[^>]+>/g, '').trim();
+          let val = clean.slice(start, end).trim().replace(/<\/?(?:table|tbody|thead|tfoot|tr|td|th|div)(?:\s+[^>]*)?>/gi, '').trim();
           newOpts[m.key] = val;
         }
         q.options = newOpts;
@@ -2540,7 +2540,7 @@ function examBuilder() {
           const m = matches[i];
           const start = m.endIndex;
           const end = (i + 1 < matches.length) ? matches[i + 1].index : clean.length;
-          let val = clean.slice(start, end).trim().replace(/<[^>]+>/g, '').trim();
+          let val = clean.slice(start, end).trim().replace(/<\/?(?:table|tbody|thead|tfoot|tr|td|th|div)(?:\s+[^>]*)?>/gi, '').trim();
           newItems[m.key] = { text: val, answer: true };
         }
         q.items = newItems;
@@ -2695,6 +2695,24 @@ function examBuilder() {
         mathPlaceholders.push(m);
         return `___SYS_MATH_${mathPlaceholders.length - 1}___`;
       });
+
+      // 2b. Phân biệt Toán/Lý/Hóa với Tin học 12:
+      // - Nếu môn Tin học hoặc câu hỏi đang nói về mã nguồn HTML: giữ nguyên escape thẻ để hiện code (<h1>, <p>, <sup>...)
+      // - Nếu các môn khác (Toán, Lý, Hóa, KHTN...): bảo vệ cặp thẻ chỉ số <sup>...</sup>, <sub>...</sub> của Word để hiển thị số mũ/chỉ số thật
+      const subjStr = String(this.exam?.subject || '').toLowerCase();
+      const isTinHoc = /\btin(\s*h[oọ]c)?\b/.test(subjStr);
+      const hasHtmlCodeSnippet = /<!doctype|<\/?(?:html|head|body|title|meta|link|script|style|h[1-6]|p|div|span|a|img|ul|ol|li|table|tr|td|th|form|input|button|br|hr)(?:\s+[a-zA-Z_-]+\s*=[^<>]*|\s*\/?)>|(?:thẻ|cặp thẻ)\s*<\/?(?:sup|sub)\b/i.test(str);
+      const fmtPlaceholders = [];
+      if (!isTinHoc && !hasHtmlCodeSnippet) {
+        str = str.replace(/<(sup|sub)>([^<>]*?)<\/\1>/gi, (m, tag, inner) => {
+          if (!inner.trim()) return m;
+          const cleanTag = tag.toLowerCase();
+          const d = document.createElement('div');
+          d.textContent = inner;
+          fmtPlaceholders.push(`<${cleanTag}>${d.innerHTML}</${cleanTag}>`);
+          return `___SYS_FMT_${fmtPlaceholders.length - 1}___`;
+        });
+      }
 
       // 3. Tự động chuyển đổi các thẻ HTML môn Tin học 12 (như <p>, <a>, <h1>, <br>, <div>, <img>, <table>...)
       // thành ký tự an toàn &lt;...&gt; để trình duyệt hiển thị đúng dạng văn bản/code thay vì nuốt mất thẻ vào DOM
@@ -2899,9 +2917,12 @@ function examBuilder() {
       });
       str = str.replace(/\n/g, '<br>');
 
-      // 10. Phục hồi toàn bộ các công thức KaTeX HTML nguyên vẹn (dùng callback function tránh ký tự $ bị thay thế nhầm)
+      // 10. Phục hồi toàn bộ các công thức KaTeX HTML và thẻ chỉ số mũ/dưới nguyên vẹn
       for (let i = 0; i < renderedMathPlaceholders.length; i++) {
         str = str.replace(`___KATEX_MATH_${i}___`, () => renderedMathPlaceholders[i]);
+      }
+      for (let i = 0; i < fmtPlaceholders.length; i++) {
+        str = str.replace(`___SYS_FMT_${i}___`, () => fmtPlaceholders[i]);
       }
 
       return str;

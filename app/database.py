@@ -497,7 +497,7 @@ def heal_exam_data(exam: dict) -> bool:
                         c_start = m.end()
                         c_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(clean)
                         val = clean[c_start:c_end].strip()
-                        val = re.sub(r'<[^>]+>', '', val).strip()
+                        val = re.sub(r'</?(?:table|tbody|thead|tfoot|tr|td|th|div)(?:\s+[^>]*)?>', '', val, flags=re.I).strip()
                         new_opts[key] = val
                     q["options"] = new_opts
 
@@ -558,7 +558,7 @@ def heal_exam_data(exam: dict) -> bool:
                         c_start = m.end()
                         c_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(clean)
                         val = clean[c_start:c_end].strip()
-                        val = re.sub(r'<[^>]+>', '', val).strip()
+                        val = re.sub(r'</?(?:table|tbody|thead|tfoot|tr|td|th|div)(?:\s+[^>]*)?>', '', val, flags=re.I).strip()
                         new_items[key] = {"text": val, "answer": True}
                     q["items"] = new_items
 
