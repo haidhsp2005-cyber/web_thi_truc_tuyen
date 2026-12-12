@@ -2,6 +2,7 @@
 Export Service - Xuất bảng điểm và đề thi
 Hỗ trợ: Excel (.xlsx), HTML (in ấn/PDF), Word (.docx)
 """
+import html
 import io
 import json
 import logging
@@ -379,6 +380,8 @@ def export_result_html(submission: dict, exam_data: dict) -> str:
     duration_m = submission.get('duration_seconds', 0) // 60
     duration_s = submission.get('duration_seconds', 0) % 60
 
+    examiner_display = _resolve_examiner_display(exam_data)
+
     dept_name = (exam_data.get('department_name') or 'SỞ GD&ĐT TÂY NINH').strip().upper()
     school_name = (exam_data.get('school_name') or 'TRƯỜNG THPT LONG CANG').strip().upper()
 
@@ -593,7 +596,7 @@ def export_result_html(submission: dict, exam_data: dict) -> str:
       <p class="font-bold text-gray-700">CÁN BỘ CHẤM THI</p>
       <p class="text-xs text-gray-400 italic">(Ký và ghi rõ họ tên)</p>
       <div class="h-20"></div>
-      <p class="font-semibold text-gray-800">................................................</p>
+      <p class="font-semibold text-gray-800">{examiner_display}</p>
     </div>
   </div>
 
@@ -614,6 +617,20 @@ def export_result_html(submission: dict, exam_data: dict) -> str:
 
 
 # ===================== DÀNH CHO ADMIN / GIÁO VIÊN: IN BÀI THI HỌC SINH =====================
+
+def _resolve_examiner_display(exam_data: dict) -> str:
+    """Lấy họ tên giáo viên ra đề để hiển thị làm Giám khảo duy nhất trên bản in."""
+    examiner_name = ((exam_data or {}).get("author_name") or "").strip()
+    if not examiner_name:
+        creator_username = ((exam_data or {}).get("created_by") or "").strip()
+        if creator_username:
+            try:
+                from ..database import get_teacher_display_name
+                examiner_name = (get_teacher_display_name(creator_username) or "").strip()
+            except Exception:
+                examiner_name = creator_username
+    return html.escape(examiner_name) if examiner_name else "................................................"
+
 
 def _format_exam_text_html(text: str, image_url: str = None) -> str:
     """Format nội dung câu hỏi và hiển thị thẻ <img> nếu có hình ảnh nhúng [IMAGE: ...] hoặc thuộc tính image."""
@@ -840,6 +857,8 @@ def render_single_student_exam_inner_html(submission: dict, exam_data: dict) -> 
         </div>"""
 
     # Chi tiết Phần IV
+    p4_raw_ans = (submission.get("part4_answer") or "").strip()
+    p4_safe_ans = clean_math_for_print(html.escape(p4_raw_ans)) if p4_raw_ans else ""
     p4_html = ""
     if p4_res and not p4_res.get("skipped"):
         p4_html = f"""
@@ -849,7 +868,7 @@ def render_single_student_exam_inner_html(submission: dict, exam_data: dict) -> 
             <span class="font-black text-orange-700 text-sm">Điểm: {p4_res.get('score', 0)} / 1.0đ</span>
           </div>
           <div class="bg-white p-3 rounded-lg border text-xs sm:text-sm text-gray-800 whitespace-pre-line mb-3">
-            <b>Bài làm của học sinh:</b>\n{submission.get('part4_answer', '')}
+            <b>Bài làm của học sinh:</b>\n{p4_safe_ans}
           </div>
           <div class="text-xs text-gray-600 space-y-1 bg-white p-2.5 rounded-lg border">
             <p><strong>Nhận xét:</strong> {p4_res.get('overall_comment', '')}</p>
@@ -857,17 +876,15 @@ def render_single_student_exam_inner_html(submission: dict, exam_data: dict) -> 
             <p><strong>Cần cải thiện:</strong> {p4_res.get('weaknesses', '—')}</p>
           </div>
         </div>"""
-    elif submission.get("part4_answer"):
-        p4_ans_txt = submission.get("part4_answer", "").strip()
-        if p4_ans_txt:
-            p4_html = f"""
+    elif p4_safe_ans:
+        p4_html = f"""
             <div class="p-4 border rounded-xl bg-orange-50/50 mb-3 avoid-break">
               <div class="flex justify-between items-center mb-2">
                 <h3 class="font-bold text-sm text-gray-900">✍️ PHẦN IV: BÀI LÀM TỰ LUẬN</h3>
                 <span class="font-black text-orange-700 text-sm">Điểm: {p4_res.get('score', 0)} / 1.0đ</span>
               </div>
               <div class="bg-white p-3 rounded-lg border text-xs sm:text-sm text-gray-800 whitespace-pre-line mb-3">
-                <b>Bài làm của học sinh:</b>\n{p4_ans_txt}
+                <b>Bài làm của học sinh:</b>\n{p4_safe_ans}
               </div>
             </div>"""
 
@@ -907,6 +924,8 @@ def render_single_student_exam_inner_html(submission: dict, exam_data: dict) -> 
           </h2>
           {p3_details_html}
         </div>"""
+
+    examiner_display = _resolve_examiner_display(exam_data)
 
     dept_name = (exam_data.get('department_name') or 'SỞ GD&ĐT TÂY NINH').strip().upper()
     school_name = (exam_data.get('school_name') or 'TRƯỜNG THPT LONG CANG').strip().upper()
@@ -952,17 +971,13 @@ def render_single_student_exam_inner_html(submission: dict, exam_data: dict) -> 
   {p3_section_html}
   {p4_html}
 
-  <!-- Chữ ký giám khảo -->
-  <div class="grid grid-cols-2 text-center text-xs mt-6 pt-4 border-t avoid-break">
-    <div>
-      <p class="font-bold text-gray-700 uppercase">GIÁM KHẢO 1</p>
+  <!-- Chữ ký giám khảo (chỉ hiển thị 1 giám khảo là người ra đề) -->
+  <div class="flex justify-end text-center text-xs mt-6 pt-4 border-t avoid-break pr-6 sm:pr-12">
+    <div class="min-w-[200px]">
+      <p class="font-bold text-gray-700 uppercase">GIÁM KHẢO</p>
+      <p class="text-[11px] text-gray-400 italic">(Ký và ghi rõ họ tên)</p>
       <div class="h-16"></div>
-      <p class="font-semibold text-gray-800">................................................</p>
-    </div>
-    <div>
-      <p class="font-bold text-gray-700 uppercase">GIÁM KHẢO 2</p>
-      <div class="h-16"></div>
-      <p class="font-semibold text-gray-800">................................................</p>
+      <p class="font-bold text-gray-900">{examiner_display}</p>
     </div>
   </div>
 """

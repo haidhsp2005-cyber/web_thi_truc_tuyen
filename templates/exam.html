@@ -48,6 +48,31 @@
     touch-action: manipulation;
   }
 
+  .btn-sym {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem 0.55rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    border-radius: 0.55rem;
+    background-color: white;
+    border: 1px solid #d1d5db;
+    cursor: pointer;
+    transition: all 0.15s;
+    user-select: none;
+    white-space: nowrap;
+    box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  }
+  .btn-sym:hover {
+    background-color: #e0e7ff;
+    border-color: #6366f1;
+    color: #4338ca;
+  }
+  .btn-sym:active {
+    transform: scale(0.95);
+  }
+
   .nav-btn {
     width: 2.25rem;
     height: 2.25rem;
@@ -607,16 +632,115 @@
         </div>
         
         <!-- Khung làm bài -->
-        <div x-show="p4QuestionId">
-          <label class="block text-sm font-semibold text-gray-700 mb-2">✏️ Bài làm của bạn:</label>
+        <div x-show="p4QuestionId" class="space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="p4-essay-textarea" class="block text-sm font-semibold text-gray-700">✏️ Bài làm của bạn:</label>
+            <div class="flex items-center gap-2">
+              <button type="button" @click="showP4MathToolbar = !showP4MathToolbar"
+                :class="showP4MathToolbar ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'"
+                class="px-3 py-1.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs">
+                <span>📐</span>
+                <span x-text="showP4MathToolbar ? 'Ẩn bảng công thức' : 'Gõ công thức Toán'"></span>
+              </button>
+              <button type="button" @click="showP4Preview = !showP4Preview"
+                :class="showP4Preview ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'"
+                class="px-3 py-1.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-1 cursor-pointer shadow-2xs">
+                <span>👁️</span>
+                <span>Xem trước</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Bảng công cụ nhập công thức Toán - Lý - Hóa cho học sinh -->
+          <div x-show="showP4MathToolbar" x-cloak class="bg-slate-50 border-2 border-indigo-200 rounded-2xl p-3 space-y-2.5 shadow-xs">
+            <!-- Hàng 1: Công cụ nhanh & Tab -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" @click="insertP4Superscript()"
+                  class="btn-sym bg-purple-50 text-purple-900 border-purple-300 hover:bg-purple-100"
+                  title="Chèn số mũ / chỉ số trên (bôi đen cơ số rồi bấm)">
+                  <span x-html="renderBtnMath('x^n')"></span>
+                  <span class="ml-1 text-[11px] font-semibold">Mũ</span>
+                </button>
+                <button type="button" @click="insertP4Subscript()"
+                  class="btn-sym bg-indigo-50 text-indigo-900 border-indigo-300 hover:bg-indigo-100"
+                  title="Chèn chỉ số dưới">
+                  <span x-html="renderBtnMath('x_n')"></span>
+                  <span class="ml-1 text-[11px] font-semibold">Chỉ số</span>
+                </button>
+                <button type="button" @click="insertP4MathWrapper()"
+                  class="btn-sym bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100 font-mono text-xs"
+                  title="Bọc công thức vào cặp dấu $ ... $">
+                  <span>$ ... $</span>
+                </button>
+                <span class="h-4 w-px bg-gray-300 mx-0.5 hidden sm:inline-block"></span>
+                <button type="button" @click="p4ToolbarTab = 'math'"
+                  :class="p4ToolbarTab === 'math' ? 'bg-blue-600 text-white font-bold' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-100'"
+                  class="px-2.5 py-1 rounded-lg text-xs transition-all cursor-pointer">📐 Ký hiệu Toán</button>
+                <button type="button" @click="p4ToolbarTab = 'builder'"
+                  :class="p4ToolbarTab === 'builder' ? 'bg-purple-600 text-white font-bold' : 'bg-white text-purple-900 border border-purple-300 hover:bg-purple-50'"
+                  class="px-2.5 py-1 rounded-lg text-xs transition-all cursor-pointer">✨ Tạo phân số / căn / mũ</button>
+                <button type="button" @click="p4ToolbarTab = 'phys_chem'"
+                  :class="p4ToolbarTab === 'phys_chem' ? 'bg-emerald-600 text-white font-bold' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-100'"
+                  class="px-2.5 py-1 rounded-lg text-xs transition-all cursor-pointer">⚡ Lý - Hóa</button>
+              </div>
+              <span class="text-[11px] text-gray-500 hidden sm:inline">Chạm ký hiệu để chèn vào bài làm</span>
+            </div>
+
+            <!-- Hàng 2A: Danh sách ký hiệu -->
+            <div x-show="p4ToolbarTab !== 'builder'" class="flex items-center gap-1.5 overflow-x-auto pb-1 select-none" style="scrollbar-width: thin;">
+              <template x-for="item in (p4Symbols[p4ToolbarTab] || [])" :key="item.latex">
+                <button type="button" @click="insertP4Symbol(item.latex)"
+                  class="btn-sym" :title="item.title"
+                  x-html="renderBtnMath(item.disp || item.latex)"></button>
+              </template>
+            </div>
+
+            <!-- Hàng 2B: Bộ tạo công thức trực quan cực dễ cho học sinh -->
+            <div x-show="p4ToolbarTab === 'builder'" class="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-white p-2.5 rounded-xl border border-purple-200">
+              <!-- Phân số -->
+              <div class="flex items-center gap-1.5 bg-blue-50/70 p-2 rounded-xl border border-blue-200">
+                <span class="text-xs font-bold text-blue-900">Tử</span>
+                <input type="text" x-model="p4BuilderNum" placeholder="a" class="w-12 bg-white border border-blue-300 rounded-lg px-1.5 py-1 text-xs text-center font-bold focus:outline-none focus:border-blue-500">
+                <span class="text-xs font-bold text-blue-900">/ Mẫu</span>
+                <input type="text" x-model="p4BuilderDen" placeholder="b" class="w-12 bg-white border border-blue-300 rounded-lg px-1.5 py-1 text-xs text-center font-bold focus:outline-none focus:border-blue-500">
+                <button type="button" @click="insertP4Fraction()" class="ml-auto px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap">Chèn</button>
+              </div>
+              <!-- Căn thức -->
+              <div class="flex items-center gap-1.5 bg-indigo-50/70 p-2 rounded-xl border border-indigo-200">
+                <span class="text-xs font-bold text-indigo-900 whitespace-nowrap">Căn bậc 2:</span>
+                <input type="text" x-model="p4BuilderRad" placeholder="x + 1" class="flex-1 min-w-0 bg-white border border-indigo-300 rounded-lg px-2 py-1 text-xs font-bold focus:outline-none focus:border-indigo-500">
+                <button type="button" @click="insertP4Sqrt()" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap">Chèn</button>
+              </div>
+              <!-- Số mũ -->
+              <div class="flex items-center gap-1.5 bg-purple-50/70 p-2 rounded-xl border border-purple-200">
+                <input type="text" x-model="p4BuilderBase" placeholder="x" class="w-12 bg-white border border-purple-300 rounded-lg px-1.5 py-1 text-xs text-center font-bold focus:outline-none focus:border-purple-500">
+                <span class="text-xs font-bold text-purple-900">mũ</span>
+                <input type="text" x-model="p4BuilderExp" placeholder="2" class="w-10 bg-white border border-purple-300 rounded-lg px-1.5 py-1 text-xs text-center font-bold focus:outline-none focus:border-purple-500">
+                <button type="button" @click="insertP4Power()" class="ml-auto px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap">Chèn</button>
+              </div>
+            </div>
+          </div>
+
           <textarea
+            id="p4-essay-textarea"
             x-model="p4Answer"
             @input="autoSave()"
-            placeholder="Trình bày lời giải chi tiết ở đây...&#10;Ví dụ: Khi m=1, phương trình trở thành x² - 4x + 4 = 0..."
+            placeholder="Trình bày lời giải chi tiết ở đây...&#10;Có thể bấm nút '📐 Gõ công thức Toán' ở trên để chèn phân số, căn thức, số mũ, hệ phương trình...&#10;Ví dụ: Với $m = 1$, phương trình trở thành $x^2 - 4x + 4 = 0$..."
             rows="12"
-            class="w-full border-2 border-orange-200 rounded-xl px-4 py-3 text-gray-700 leading-relaxed resize-y focus:outline-none focus:border-orange-400 transition-colors"
+            class="w-full border-2 border-orange-200 rounded-xl px-4 py-3 text-gray-800 leading-relaxed resize-y focus:outline-none focus:border-orange-400 transition-colors font-sans text-sm sm:text-base"
           ></textarea>
-          <p class="text-xs text-gray-400 mt-1">Bài làm sẽ được AI chấm điểm và nhận xét theo rubric tiêu chí.</p>
+
+          <!-- Khung xem trước bài làm có công thức Toán trực tiếp -->
+          <div x-show="showP4Preview && p4Answer.trim()" x-cloak class="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 space-y-1.5">
+            <div class="flex items-center justify-between text-xs font-bold text-emerald-900">
+              <span>👁️ Xem trước công thức bài làm của bạn:</span>
+              <span class="text-[11px] font-normal text-emerald-700">Công thức đặt trong $...$ sẽ hiển thị đẹp như sách giáo khoa</span>
+            </div>
+            <div class="bg-white rounded-lg border border-emerald-100 p-3 text-sm text-gray-800 leading-relaxed" x-html="renderLatex(p4Answer)"></div>
+          </div>
+
+          <p class="text-xs text-gray-400">Bài làm sẽ được AI và giáo viên chấm điểm theo từng ý chi tiết.</p>
         </div>
         <div x-show="!p4QuestionId" class="text-center py-8 text-gray-400">
           <p class="text-3xl mb-2">☝️</p>
@@ -1073,6 +1197,71 @@ function examApp() {
     p3Answers: {},
     p4QuestionId: '',
     p4Answer: '',
+    showP4MathToolbar: true,
+    showP4Preview: true,
+    p4ToolbarTab: 'math',
+    p4BuilderNum: '',
+    p4BuilderDen: '',
+    p4BuilderRad: '',
+    p4BuilderBase: '',
+    p4BuilderExp: '',
+    p4Symbols: {
+      math: [
+        { latex: '\\frac{a}{b}', title: 'Phân số a/b' },
+        { latex: '\\sqrt{x}', title: 'Căn bậc hai' },
+        { latex: '\\sqrt[3]{x}', title: 'Căn bậc 3' },
+        { latex: '\\sqrt[n]{x}', title: 'Căn bậc n' },
+        { latex: 'x^{2}', title: 'Bình phương (x²)' },
+        { latex: 'x^{n}', title: 'Số mũ (xⁿ)' },
+        { latex: 'x_{1}', title: 'Chỉ số dưới (x₁)' },
+        { latex: '\\begin{cases} ax + by = c \\\\ dx + ey = f \\end{cases}', disp: '\\begin{cases} x \\\\ y \\end{cases}', title: 'Hệ 2 phương trình' },
+        { latex: '\\int_{a}^{b} f(x)dx', disp: '\\int', title: 'Tích phân' },
+        { latex: '\\lim_{x \\to x_0}', disp: '\\lim', title: 'Giới hạn lim' },
+        { latex: '\\vec{AB}', title: 'Vectơ AB' },
+        { latex: '\\vec{u}', title: 'Vectơ u' },
+        { latex: '\\widehat{ABC}', title: 'Góc ABC' },
+        { latex: '^\\circ', title: 'Độ (°)' },
+        { latex: '\\perp', title: 'Vuông góc (⊥)' },
+        { latex: '\\parallel', title: 'Song song (∥)' },
+        { latex: '\\Delta', title: 'Delta (Δ)' },
+        { latex: '\\pi', title: 'Số Pi (π)' },
+        { latex: '\\alpha', title: 'Alpha (α)' },
+        { latex: '\\beta', title: 'Beta (β)' },
+        { latex: '\\le', title: 'Nhỏ hơn hoặc bằng (≤)' },
+        { latex: '\\ge', title: 'Lớn hơn hoặc bằng (≥)' },
+        { latex: '\\ne', title: 'Khác (≠)' },
+        { latex: '\\approx', title: 'Xấp xỉ (≈)' },
+        { latex: '\\pm', title: 'Cộng trừ (±)' },
+        { latex: '\\Rightarrow', title: 'Suy ra (⇒)' },
+        { latex: '\\Leftrightarrow', title: 'Tương đương (⇔)' },
+        { latex: '\\in', title: 'Thuộc (∈)' },
+        { latex: '\\notin', title: 'Không thuộc (∉)' },
+        { latex: '\\subset', title: 'Tập con (⊂)' },
+        { latex: '\\cup', title: 'Hợp (∪)' },
+        { latex: '\\cap', title: 'Giao (∩)' },
+        { latex: '\\emptyset', title: 'Tập rỗng (∅)' },
+        { latex: '\\mathbb{R}', title: 'Tập số thực R' },
+        { latex: '\\infty', title: 'Vô cực (∞)' }
+      ],
+      phys_chem: [
+        { latex: '\\rightarrow', title: 'Mũi tên phản ứng (→)' },
+        { latex: '\\rightleftharpoons', title: 'Thuận nghịch (⇌)' },
+        { latex: '\\uparrow', title: 'Khí bay hơi (↑)' },
+        { latex: '\\downarrow', title: 'Kết tủa (↓)' },
+        { latex: '\\xrightarrow{t^{\\circ}}', title: 'Nhiệt độ t°' },
+        { latex: '\\Omega', title: 'Ôm (Ω)' },
+        { latex: '\\mu', title: 'Micro (μ)' },
+        { latex: '^{\\circ}\\text{C}', title: 'Độ C (°C)' },
+        { latex: '\\vec{F}', title: 'Lực F' },
+        { latex: '\\vec{v}', title: 'Vận tốc v' },
+        { latex: '\\Delta t', title: 'Độ biến thiên Δt' },
+        { latex: '\\omega', title: 'Omega (ω)' },
+        { latex: '\\varphi', title: 'Phi (φ)' },
+        { latex: '\\text{H}_2\\text{O}', title: 'Nước (H₂O)' },
+        { latex: '\\text{Fe}^{3+}', title: 'Ion Fe³⁺' },
+        { latex: '\\text{SO}_4^{2-}', title: 'Gốc SO₄²⁻' }
+      ]
+    },
     flagged: {},
     
     // UI
@@ -2075,6 +2264,120 @@ function examApp() {
     cleanItemText(txt) {
       if (!txt) return '';
       return String(txt).replace(/^\s*(?:[\(\[][a-dA-D][\)\]]|[a-dA-D][\)\.\:\/\-])\s*/, '');
+    },
+
+    renderBtnMath(latex) {
+      if (!window.katex || !latex) return latex || '';
+      try {
+        return katex.renderToString(latex, { displayMode: false, throwOnError: false });
+      } catch (e) {
+        return latex;
+      }
+    },
+
+    _isCursorInsideP4Math(text, pos) {
+      let count = 0;
+      for (let i = 0; i < pos; i++) {
+        if (text[i] === '$' && (i === 0 || text[i - 1] !== '\\')) {
+          count++;
+        }
+      }
+      return (count % 2) === 1;
+    },
+
+    insertP4Text(snippet, cursorOffsetFromEnd = 0) {
+      const el = document.getElementById('p4-essay-textarea');
+      const cur = String(this.p4Answer || '');
+      if (!el) {
+        this.p4Answer = cur + snippet;
+        this.autoSave();
+        return;
+      }
+      const start = el.selectionStart ?? cur.length;
+      const end = el.selectionEnd ?? cur.length;
+      this.p4Answer = cur.slice(0, start) + snippet + cur.slice(end);
+      this.autoSave();
+      this.$nextTick(() => {
+        el.focus();
+        const newPos = start + snippet.length + cursorOffsetFromEnd;
+        el.setSelectionRange(newPos, newPos);
+      });
+    },
+
+    insertP4Symbol(latex) {
+      const el = document.getElementById('p4-essay-textarea');
+      const cur = String(this.p4Answer || '');
+      const start = el ? (el.selectionStart ?? cur.length) : cur.length;
+      const inMath = this._isCursorInsideP4Math(cur, start);
+      const snippet = inMath ? `${latex} ` : `$${latex}$ `;
+      this.insertP4Text(snippet, 0);
+    },
+
+    insertP4Superscript() {
+      const el = document.getElementById('p4-essay-textarea');
+      const cur = String(this.p4Answer || '');
+      const start = el ? (el.selectionStart ?? cur.length) : cur.length;
+      const end = el ? (el.selectionEnd ?? cur.length) : cur.length;
+      const sel = cur.slice(start, end);
+      const inMath = this._isCursorInsideP4Math(cur, start);
+      if (sel) {
+        const snippet = inMath ? `${sel}^{}` : `$${sel}^{}$`;
+        this.insertP4Text(snippet, inMath ? -1 : -2);
+      } else {
+        const snippet = inMath ? '^{}' : '$^{}$';
+        this.insertP4Text(snippet, inMath ? -1 : -2);
+      }
+    },
+
+    insertP4Subscript() {
+      const el = document.getElementById('p4-essay-textarea');
+      const cur = String(this.p4Answer || '');
+      const start = el ? (el.selectionStart ?? cur.length) : cur.length;
+      const end = el ? (el.selectionEnd ?? cur.length) : cur.length;
+      const sel = cur.slice(start, end);
+      const inMath = this._isCursorInsideP4Math(cur, start);
+      if (sel) {
+        const snippet = inMath ? `${sel}_{}` : `$${sel}_{}$`;
+        this.insertP4Text(snippet, inMath ? -1 : -2);
+      } else {
+        const snippet = inMath ? '_{}' : '$_{}$';
+        this.insertP4Text(snippet, inMath ? -1 : -2);
+      }
+    },
+
+    insertP4MathWrapper() {
+      const el = document.getElementById('p4-essay-textarea');
+      const cur = String(this.p4Answer || '');
+      const start = el ? (el.selectionStart ?? cur.length) : cur.length;
+      const end = el ? (el.selectionEnd ?? cur.length) : cur.length;
+      const sel = cur.slice(start, end);
+      if (sel) {
+        this.insertP4Text(`$${sel}$`, 0);
+      } else {
+        this.insertP4Text('$$', -1);
+      }
+    },
+
+    insertP4Fraction() {
+      const num = (this.p4BuilderNum || 'a').trim();
+      const den = (this.p4BuilderDen || 'b').trim();
+      this.insertP4Symbol(`\\frac{${num}}{${den}}`);
+      this.p4BuilderNum = '';
+      this.p4BuilderDen = '';
+    },
+
+    insertP4Sqrt() {
+      const rad = (this.p4BuilderRad || 'x').trim();
+      this.insertP4Symbol(`\\sqrt{${rad}}`);
+      this.p4BuilderRad = '';
+    },
+
+    insertP4Power() {
+      const base = (this.p4BuilderBase || 'x').trim();
+      const exp = (this.p4BuilderExp || '2').trim();
+      this.insertP4Symbol(`${base}^{${exp}}`);
+      this.p4BuilderBase = '';
+      this.p4BuilderExp = '';
     },
 
     safeKatex(rawExpr, displayMode) {
