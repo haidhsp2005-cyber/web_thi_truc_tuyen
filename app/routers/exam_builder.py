@@ -2177,6 +2177,107 @@ def _parse_part3_block(q_block: str) -> dict:
     return res_p3
 
 
+_PART4_ANSWER_MARKER_RE = re.compile(
+    r"(?:^|\n)\s*(?:[\•\-\*\+]\s*)?(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*"
+    r"(?:"
+    r"H[ƯU][ỚO]NG\s*D[ẪA]N\s*CH[ẤA]M(?:\s*(?:&|V[ÀA])\s*THANG\s*ĐI[ỂE]M)?(?:\s*THAM\s*KH[ẢA]O)?|"
+    r"THANG\s*ĐI[ỂE]M(?:\s*(?:&|V[ÀA])\s*H[ƯU][ỚO]NG\s*D[ẪA]N\s*CH[ẤA]M)?(?:\s*THAM\s*KH[ẢA]O)?|"
+    r"H[ƯU][ỚO]NG\s*D[ẪA]N\s*GI[ẢA]I(?:\s*THAM\s*KH[ẢA]O)?|"
+    r"Đ[ÁA]P\s*[ÁA]N(?:\s*(?:&|V[ÀA])\s*(?:THANG\s*ĐI[ỂE]M|H[ƯU][ỚO]NG\s*D[ẪA]N(?:\s*CH[ẤA]M)?))?(?:\s*THAM\s*KH[ẢA]O)?|"
+    r"L[ỜO]I\s*GI[ẢA]I(?:\s*THAM\s*KH[ẢA]O)?|"
+    r"B[ÀA]I\s*GI[ẢA]I(?:\s*THAM\s*KH[ẢA]O)?|"
+    r"G[ỢO]I\s*[ÝY](?:\s*GI[ẢA]I|\s*TR[ẢA]\s*L[ỜO]I|\s*CH[ẤA]M)?|"
+    r"HD\s*CH[ẤA]M|"
+    r"H[ƯU][ỚO]NG\s*D[ẪA]N(?=\s*:)"
+    r")\s*(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*[:\-–]?",
+    re.IGNORECASE,
+)
+
+
+def split_part4_question_and_answer(clean_q: str) -> tuple:
+    """Tách nội dung đề bài Tự luận (hiển thị cho học sinh) và Hướng dẫn chấm / Đáp án mẫu (ẩn với học sinh, dùng cho GV & AI)."""
+    if not clean_q:
+        return "", "", 1.0, []
+
+    m = _PART4_ANSWER_MARKER_RE.search(clean_q)
+    if m:
+        q_stem = clean_q[:m.start()].strip()
+        sample_answer = clean_q[m.end():].strip()
+    else:
+        q_stem = clean_q.strip()
+        sample_answer = ""
+
+    # Trích xuất điểm tối đa nếu đầu câu có dạng "(1,0 điểm):" hoặc "(2.5 điểm):"
+    max_score = 1.0
+    score_m = re.match(r"^\(\s*(\d+(?:[.,]\d+)?)\s*(?:điểm|đ|point|pts)\s*\)\s*[:.\-–]?\s*", q_stem, re.IGNORECASE)
+    if score_m:
+        try:
+            max_score = float(score_m.group(1).replace(",", "."))
+        except ValueError:
+            max_score = 1.0
+
+    # Tự động trích xuất các ý chấm điểm nếu có dạng "• ... (0,25 điểm)"
+    parsed_criteria = []
+    if sample_answer:
+        for line in sample_answer.splitlines():
+            cm = re.search(r"\(\s*(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)\s*\)", line, re.IGNORECASE)
+            if cm:
+                try:
+                    pts = float(cm.group(1).replace(",", "."))
+                except ValueError:
+                    continue
+                cname = re.sub(r"^[\•\-\*\+\s]+", "", line[:cm.start()]).strip().rstrip(".:-– ")
+                if not cname:
+                    cname = re.sub(r"^[\•\-\*\+\s]+", "", line).strip()
+                if cname and pts > 0:
+                    parsed_criteria.append({"name": cname[:140], "points": pts})
+
+    if parsed_criteria and abs(sum(c["points"] for c in parsed_criteria) - max_score) <= 0.15:
+        criteria = parsed_criteria
+    else:
+        half = round(max_score * 0.5, 2)
+        criteria = [
+            {"name": "Phương pháp và lập luận", "points": half},
+            {"name": "Kết quả chính xác", "points": round(max_score - half, 2)}
+        ]
+
+    return q_stem, sample_answer, max_score, criteria
+
+
+def _parse_part4_block(q_block: str) -> dict:
+    """Phân tích câu hỏi Tự luận (Phần IV), tách riêng Đề bài và Đáp án / Hướng dẫn chấm."""
+    img_m = re.search(r"\[IMAGE:\s*([^\]]+)\]", q_block)
+    image_url = img_m.group(1).strip() if img_m else ""
+    if not image_url:
+        md_img = re.search(r"!\[[^\]]*\]\(([^)]+)\)", q_block)
+        if md_img:
+            image_url = md_img.group(1).strip()
+
+    clean_q = re.sub(r"\[IMAGE:\s*[^\]]+\]", "", q_block)
+    clean_q = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", clean_q).strip()
+    clean_q = re.sub(r"^(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*(?:\[|\()?(?:C[âa]u|B[àa]i|Question)?\s*\d+(?:\]|\))?[\.:\-\/\s]*", "", clean_q, flags=re.IGNORECASE)
+    clean_q = re.sub(r"\{\{/?(?:RED|UNDERLINE)\}\}", "", clean_q).strip()
+
+    q_stem, sample_answer, max_score, criteria = split_part4_question_and_answer(clean_q)
+
+    # Tạo tiêu đề ngắn gọn (bỏ tiền tố "(1,0 điểm):" khi tạo tiêu đề)
+    title_base = re.sub(r"^\(\s*\d+(?:[.,]\d+)?\s*(?:điểm|đ|point|pts)\s*\)\s*[:.\-–]?\s*", "", q_stem, flags=re.IGNORECASE).strip()
+    first_sentence = title_base.split("\n")[0].split(".")[0][:60].strip()
+
+    q_p4_item = {
+        "text": _sanitize_math_symbols(q_stem),
+        "title": first_sentence or "Câu tự luận",
+        "rubric": {
+            "max_score": max_score,
+            "criteria": criteria,
+            "sample_answer": _sanitize_math_symbols(sample_answer) if sample_answer else ""
+        }
+    }
+    if image_url:
+        q_p4_item["image"] = image_url
+    return q_p4_item
+
+
 
 @router.post("/parse-text")
 async def parse_exam_text(payload: dict):
@@ -2351,27 +2452,8 @@ async def parse_exam_text(payload: dict):
         # Phần IV: Tự luận
         p4_blocks = _extract_blocks(sections["part4"])
         for q_block in p4_blocks:
-            img_m = re.search(r"\[IMAGE:\s*([^\]]+)\]", q_block)
-            image_url = img_m.group(1).strip() if img_m else ""
-            clean_q = re.sub(r"\[IMAGE:\s*[^\]]+\]", "", q_block).strip()
-            clean_q = re.sub(r"^(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*(?:\[|\()?(?:C[âa]u|B[àa]i|Question)?\s*\d+(?:\]|\))?[\.:\-\/\s]*", "", clean_q, flags=re.IGNORECASE)
-            clean_q = re.sub(r"\{\{/?(?:RED|UNDERLINE)\}\}", "", clean_q).strip()
-            first_sentence = clean_q.split(".")[0][:60]
-            q_p4_item = {
-                "id": f"p4_q{len(parsed['parts']['part4']['questions']) + 1}",
-                "title": first_sentence or "Câu tự luận",
-                "text": clean_q,
-                "rubric": {
-                    "max_score": 1.0,
-                    "criteria": [
-                        {"name": "Phương pháp và lập luận", "points": 0.5},
-                        {"name": "Kết quả tính toán chính xác", "points": 0.5}
-                    ],
-                    "sample_answer": ""
-                }
-            }
-            if image_url:
-                q_p4_item["image"] = image_url
+            q_p4_item = _parse_part4_block(q_block)
+            q_p4_item["id"] = f"p4_q{len(parsed['parts']['part4']['questions']) + 1}"
             parsed["parts"]["part4"]["questions"].append(q_p4_item)
 
     else:
@@ -2402,7 +2484,13 @@ async def parse_exam_text(payload: dict):
                 parsed["parts"]["part1"]["questions"].append(p1_lower)
                 continue
 
-            # 4. Kiểm tra xem có dòng "Đáp án: <số>" để xếp vào Trả lời ngắn (Phần III)
+            # 4. Kiểm tra xem có phải Tự luận kèm Hướng dẫn chấm / Lời giải (Phần IV) hoặc Trả lời ngắn (Phần III)
+            if _PART4_ANSWER_MARKER_RE.search(b):
+                p4_res = _parse_part4_block(b)
+                p4_res["id"] = f"p4_q{len(parsed['parts']['part4']['questions']) + 1}"
+                parsed["parts"]["part4"]["questions"].append(p4_res)
+                continue
+
             has_ans_line = bool(re.search(r"(?:Đáp án|KQ|Kết quả|Đ/A)[:\s]+[^\n]+", b, re.IGNORECASE))
             if has_ans_line:
                 p3_res = _parse_part3_block(b)
