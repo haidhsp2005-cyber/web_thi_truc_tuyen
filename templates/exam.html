@@ -605,11 +605,11 @@
     <div x-show="!loading && currentPart === 'p4'">
       <div class="bg-white rounded-2xl shadow-sm border p-6 mb-4">
         <div class="flex items-center justify-between mb-4">
-          <span class="bg-orange-100 text-orange-700 text-xs font-bold px-3 py-1 rounded-full">PHẦN IV - TỰ LUẬN TỰ CHỌN</span>
-          <span class="text-xs text-orange-600 bg-orange-50 px-3 py-1 rounded-full font-semibold">1.0 điểm</span>
+          <span class="bg-orange-100 text-orange-700 text-xs font-bold px-3 py-1 rounded-full">PHẦN IV - TỰ LUẬN</span>
+          <span class="text-xs text-orange-600 bg-orange-50 px-3 py-1 rounded-full font-semibold" x-text="`${examData?.scoring?.part4_total ?? 1.0} điểm`"></span>
         </div>
         
-        <p class="text-sm text-gray-500 mb-4 italic">Chọn <strong>một</strong> trong các câu dưới đây và trình bày lời giải đầy đủ.</p>
+        <p class="text-sm text-gray-500 mb-4 italic" x-show="p4Questions.length > 1">Chọn <strong>một</strong> trong các câu dưới đây và trình bày lời giải đầy đủ.</p>
         
         <!-- Chọn câu -->
         <div class="space-y-3 mb-5">
@@ -1733,6 +1733,9 @@ function examApp() {
       }
 
       this.loading = false;
+      if (this.p4Questions.length === 1 && (!this.p4QuestionId || !this.p4Questions.some(q => q.id === this.p4QuestionId))) {
+        this.p4QuestionId = this.p4Questions[0].id;
+      }
       
       // Giám sát chuyển màn hình điện thoại / đổi ứng dụng / chuyển tab máy tính
       let isAway = false;
