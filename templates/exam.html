@@ -2440,7 +2440,7 @@ function examApp() {
       // - Nếu các môn khác (Toán, Lý, Hóa, KHTN...): bảo vệ cặp thẻ chỉ số <sup>...</sup>, <sub>...</sub> của Word để hiển thị số mũ/chỉ số thật
       const subjStr = String(this.examData?.subject || '').toLowerCase();
       const isTinHoc = /\btin(\s*h[oọ]c)?\b/.test(subjStr);
-      const hasHtmlCodeSnippet = /<!doctype|<\/?(?:html|head|body|title|meta|link|script|style|h[1-6]|p|div|span|a|img|ul|ol|li|table|tr|td|th|form|input|button|br|hr)(?:\s+[a-zA-Z_-]+\s*=[^<>]*|\s*\/?)>|(?:thẻ|cặp thẻ)\s*<\/?(?:sup|sub)\b/i.test(str);
+      const hasHtmlCodeSnippet = /<!doctype|<\/?(?:html|head|body|title|meta|link|script|style|h[1-6]|p|div|span|a|img|ul|ol|li|table|tr|td|th|form|input|textarea|select|option|label|button|br|hr|strong|em|header|footer|nav|main|section|article|aside|video|audio|source|iframe)(?:\s+[a-zA-Z_-]+\s*=[^<>]*|\s*\/?)>|(?:thẻ|cặp thẻ)\s*<\/?(?:sup|sub)\b/i.test(str);
       const fmtPlaceholders = [];
       if (!isTinHoc && !hasHtmlCodeSnippet) {
         str = str.replace(/<(sup|sub)>([^<>]*?)<\/\1>/gi, (m, tag, inner) => {
@@ -2458,6 +2458,8 @@ function examApp() {
       str = str.replace(/<\/?[a-zA-Z][a-zA-Z0-9]*(?:\s+[^<>]*)?\/?>/g, (tag) => {
         return tag.replace(/</g, '&lt;').replace(/>/g, '&gt;');
       });
+      // 3b. Escape cả thẻ HTML bị thiếu dấu '>' (ví dụ '<span', '<textarea') để không bị trình duyệt nuốt trắng
+      str = str.replace(/<(?=\/?[a-zA-Z][a-zA-Z0-9]*(?:\s|\/|$))/g, '&lt;');
 
       // 4. Phục hồi các khối công thức toán
       for (let i = 0; i < mathPlaceholders.length; i++) {

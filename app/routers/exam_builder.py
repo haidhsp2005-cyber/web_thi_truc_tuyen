@@ -1968,12 +1968,12 @@ def _parse_part1_block(q_block: str, allow_lowercase: bool = False, create_empty
     clean_block = q_block
 
     # Ưu tiên số 1: Luôn tìm các phương án IN HOA A, B, C, D theo đúng thứ tự
-    upper_opt_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[A-D])[\)\]]|(?P<key_plain>[A-D])(?P<sep>[\.\)\:\/\-]))\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
+    upper_opt_regex = r'(?:^|(?<=[\s\n>])|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[A-D])[\)\]]|(?P<key_plain>[A-D])(?P<sep>[\.\)\:\/\-]))\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
     matches, search_limit = _find_ordered_option_matches(clean_block, upper_opt_regex, ("A", "B", "C", "D"), lowercase=False)
 
     # Nếu không tìm thấy đủ ít nhất 2 phương án viết hoa A-D VÀ allow_lowercase=True, mới thử tìm chữ thường a-d
     if len(matches) < 2 and allow_lowercase:
-        lower_opt_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])(?P<sep>[\.\)\:\/\-]))\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
+        lower_opt_regex = r'(?:^|(?<=[\s\n>])|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])(?P<sep>[\.\)\:\/\-]))\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
         matches, search_limit = _find_ordered_option_matches(clean_block, lower_opt_regex, ("a", "b", "c", "d"), lowercase=True)
 
     # Nếu không tìm thấy ít nhất 2 phương án
@@ -2056,7 +2056,7 @@ def _parse_part2_block(q_block: str, doc_has_red: bool = False, create_empty_if_
     """Phân tích một khối câu hỏi thành câu trắc nghiệm Đúng/Sai (Phần II)."""
     clean_block = q_block
 
-    item_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])(?P<sep>[\.\)\:\/\-]))\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
+    item_regex = r'(?:^|(?<=[\s\n>])|(?<=\}\}))(?P<prefix>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])(?P<sep>[\.\)\:\/\-]))\s*(?P<mid>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)(?P<post>(?:\{\{/?(?:RED|UNDERLINE)\}\}\s*)*)'
     matches, search_limit_p2 = _find_ordered_option_matches(clean_block, item_regex, ("a", "b", "c", "d"), lowercase=True)
 
     # Trích xuất ảnh nếu có

@@ -483,12 +483,16 @@ def heal_exam_data(exam: dict) -> bool:
 
             has_valid_opts = any(v and str(v).strip() for v in opts.values())
             if not has_valid_opts and text:
-                clean = re.sub(r'<div[^>]*class="[^"]*overflow-x-auto[^"]*"[^>]*>', '\n', text, flags=re.I)
-                clean = re.sub(r'</?(?:table|tbody|tr|div)[^>]*>', '\n', clean, flags=re.I)
-                clean = re.sub(r'<td[^>]*>', '  ', clean, flags=re.I)
-                clean = re.sub(r'</td>', '  ', clean, flags=re.I)
+                is_html_table = bool(re.search(r'<(?:table|tr|td|th)\b|overflow-x-auto', text, flags=re.I))
+                if is_html_table:
+                    clean = re.sub(r'<div[^>]*class="[^"]*overflow-x-auto[^"]*"[^>]*>', '\n', text, flags=re.I)
+                    clean = re.sub(r'</?(?:table|tbody|tr|div)[^>]*>', '\n', clean, flags=re.I)
+                    clean = re.sub(r'<td[^>]*>', '  ', clean, flags=re.I)
+                    clean = re.sub(r'</td>', '  ', clean, flags=re.I)
+                else:
+                    clean = text
 
-                opt_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?:(?P<bracket>[\(\[])(?P<key_b>[A-Da-d])[\)\]]|(?P<key_plain>[A-Da-d])[\.\)\:\/\-])\s*'
+                opt_regex = r'(?:^|(?<=[\s\n>])|(?<=\}\}))(?:(?P<bracket>[\(\[])(?P<key_b>[A-Da-d])[\)\]]|(?P<key_plain>[A-Da-d])[\.\)\:\/\-])\s*'
                 matches = list(re.finditer(opt_regex, clean))
                 if len(matches) >= 2:
                     new_opts = {"A": "", "B": "", "C": "", "D": ""}
@@ -497,7 +501,8 @@ def heal_exam_data(exam: dict) -> bool:
                         c_start = m.end()
                         c_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(clean)
                         val = clean[c_start:c_end].strip()
-                        val = re.sub(r'</?(?:table|tbody|thead|tfoot|tr|td|th|div)(?:\s+[^>]*)?>', '', val, flags=re.I).strip()
+                        if is_html_table:
+                            val = re.sub(r'</?(?:table|tbody|thead|tfoot|tr|td|th|div)(?:\s+[^>]*)?>', '', val, flags=re.I).strip()
                         new_opts[key] = val
                     q["options"] = new_opts
 
@@ -544,12 +549,16 @@ def heal_exam_data(exam: dict) -> bool:
                 for v in items.values()
             )
             if not has_valid_items and text:
-                clean = re.sub(r'<div[^>]*class="[^"]*overflow-x-auto[^"]*"[^>]*>', '\n', text, flags=re.I)
-                clean = re.sub(r'</?(?:table|tbody|tr|div)[^>]*>', '\n', clean, flags=re.I)
-                clean = re.sub(r'<td[^>]*>', '  ', clean, flags=re.I)
-                clean = re.sub(r'</td>', '  ', clean, flags=re.I)
+                is_html_table = bool(re.search(r'<(?:table|tr|td|th)\b|overflow-x-auto', text, flags=re.I))
+                if is_html_table:
+                    clean = re.sub(r'<div[^>]*class="[^"]*overflow-x-auto[^"]*"[^>]*>', '\n', text, flags=re.I)
+                    clean = re.sub(r'</?(?:table|tbody|tr|div)[^>]*>', '\n', clean, flags=re.I)
+                    clean = re.sub(r'<td[^>]*>', '  ', clean, flags=re.I)
+                    clean = re.sub(r'</td>', '  ', clean, flags=re.I)
+                else:
+                    clean = text
 
-                item_regex = r'(?:^|[\s\n>]|(?<=\}\}))(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])[\.\)\:\/\-])\s*'
+                item_regex = r'(?:^|(?<=[\s\n>])|(?<=\}\}))(?:(?P<bracket>[\(\[])(?P<key_b>[a-d])[\)\]]|(?P<key_plain>[a-d])[\.\)\:\/\-])\s*'
                 matches = list(re.finditer(item_regex, clean))
                 if len(matches) >= 2:
                     new_items = {}
@@ -558,7 +567,8 @@ def heal_exam_data(exam: dict) -> bool:
                         c_start = m.end()
                         c_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(clean)
                         val = clean[c_start:c_end].strip()
-                        val = re.sub(r'</?(?:table|tbody|thead|tfoot|tr|td|th|div)(?:\s+[^>]*)?>', '', val, flags=re.I).strip()
+                        if is_html_table:
+                            val = re.sub(r'</?(?:table|tbody|thead|tfoot|tr|td|th|div)(?:\s+[^>]*)?>', '', val, flags=re.I).strip()
                         new_items[key] = {"text": val, "answer": True}
                     q["items"] = new_items
 
