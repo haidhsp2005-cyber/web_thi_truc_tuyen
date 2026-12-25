@@ -2446,8 +2446,23 @@ function examApp() {
         str = str.replace(/<(sup|sub)>([^<>]*?)<\/\1>/gi, (m, tag, inner) => {
           if (!inner.trim()) return m;
           const cleanTag = tag.toLowerCase();
+          const cleanInner = inner
+            .replace(/\\rightarrow\s*/g, '→')
+            .replace(/\\leftarrow\s*/g, '←')
+            .replace(/\\leftrightarrow\s*/g, '↔')
+            .replace(/\\infty\b/g, '∞')
+            .replace(/\\le\b/g, '≤')
+            .replace(/\\ge\b/g, '≥')
+            .replace(/\\neq\b/g, '≠')
+            .replace(/\\pm\b/g, '±')
+            .replace(/\\times\b/g, '×')
+            .replace(/\\cdot\b/g, '·')
+            .replace(/\\pi\b/g, 'π')
+            .replace(/\\alpha\b/g, 'α')
+            .replace(/\\beta\b/g, 'β')
+            .replace(/\\Delta\b/g, 'Δ');
           const d = document.createElement('div');
-          d.textContent = inner;
+          d.textContent = cleanInner;
           fmtPlaceholders.push(`<${cleanTag}>${d.innerHTML}</${cleanTag}>`);
           return `___SYS_FMT_${fmtPlaceholders.length - 1}___`;
         });
@@ -2638,8 +2653,16 @@ function examApp() {
         return pushMath(expr, false);
       });
 
+      // 7b. Biểu thức tập hợp không bọc $...$: \mathbb{R} \ {k\pi | k \in \mathbb{Z}} hoặc A = \left\{...\right\}
+      str = str.replace(/(\\mathbb\{[A-Za-z]+\}(?:\^\*)?)\s*\\\s*(?:\\\{|\{)([^{}]+)(?:\\\}|\})/g, (match, bb, inner) => {
+        return pushMath(`${bb} \\setminus \\{${inner.trim()}\\}`, false);
+      });
+      str = str.replace(/([A-Za-z]\s*=\s*\\left\\\{[\s\S]+?\\right\\\})/g, (match) => {
+        return pushMath(match.trim(), false);
+      });
+
       // 8. Standalone LaTeX commands without $...$
-      str = str.replace(/(\\(?:frac|sqrt|widehat|hat|angle|vec|overrightarrow|overline|underline|perp|parallel|int|sum|lim|alpha|beta|gamma|pi|Delta|delta|omega|theta|infty|le|ge|neq|pm|times|cdot)\b(?:\{[^{}]*\}|[a-zA-Z0-9_\^\{\}]+)*)/g, (match) => {
+      str = str.replace(/(\\(?:frac|sqrt|widehat|hat|angle|vec|overrightarrow|overline|underline|perp|parallel|int|sum|lim|mathbb|in|notin|subset|supset|cup|cap|emptyset|setminus|mid|rightarrow|leftarrow|leftrightarrow|Rightarrow|Leftrightarrow|rightleftharpoons|uparrow|downarrow|approx|equiv|forall|exists|div|ldots|cdots|alpha|beta|gamma|lambda|sigma|tau|varphi|Phi|rho|eta|pi|Delta|delta|omega|Omega|theta|mu|infty|le|ge|neq|pm|times|cdot|circ)\b(?:\{[^{}]*\}|[a-zA-Z0-9_\^\{\}\*]+)*)/g, (match) => {
         return pushMath(match.trim(), false);
       });
 
