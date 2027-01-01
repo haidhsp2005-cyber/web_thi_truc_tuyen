@@ -2729,13 +2729,13 @@ function examBuilder() {
         });
       }
 
-      // 3. Tự động chuyển đổi các thẻ HTML môn Tin học 12 (như <p>, <a>, <h1>, <br>, <div>, <img>, <table>...)
+      // 3. Tự động chuyển đổi các thẻ HTML môn Tin học 12 (như <p>, <a>, <h1>, <label-group>, <caption-form>...)
       // thành ký tự an toàn &lt;...&gt; để trình duyệt hiển thị đúng dạng văn bản/code thay vì nuốt mất thẻ vào DOM
-      str = str.replace(/<\/?[a-zA-Z][a-zA-Z0-9]*(?:\s+[^<>]*)?\/?>/g, (tag) => {
+      str = str.replace(/<\/?[a-zA-Z][a-zA-Z0-9:_-]*(?:\s+[^<>]*)?\/?>/g, (tag) => {
         return tag.replace(/</g, '&lt;').replace(/>/g, '&gt;');
       });
-      // 3b. Escape cả thẻ HTML bị thiếu dấu '>' (ví dụ '<span', '<textarea') để không bị trình duyệt nuốt trắng
-      str = str.replace(/<(?=\/?[a-zA-Z][a-zA-Z0-9]*(?:\s|\/|$))/g, '&lt;');
+      // 3b. Escape cả thẻ HTML bị thiếu dấu '>' (ví dụ '<span', '<textarea', '<label-group') để không bị trình duyệt nuốt trắng
+      str = str.replace(/<(?=\/?[a-zA-Z][a-zA-Z0-9:_-]*(?:\s|\/|$))/g, '&lt;');
 
       // 4. Phục hồi các khối công thức toán
       for (let i = 0; i < mathPlaceholders.length; i++) {
